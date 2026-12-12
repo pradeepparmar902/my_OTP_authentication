@@ -1,0 +1,23 @@
+{
+  "name": "otp-auth-server",
+  "version": "1.0.0",
+  "description": "Self-hosted, multi-app OTP authentication server (Email, SMS, WhatsApp) with zero external dependencies",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/auth.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "keywords": [
+    "auth",
+    "otp",
+    "jwt",
+    "passwordless",
+    "self-hosted"
+  ],
+  "license": "MIT"
+}
