@@ -315,6 +315,27 @@
     table.dash-table tr.clickable { cursor: pointer; }
     table.dash-table tr.clickable:hover td { background: rgba(56, 189, 248, 0.08); }
     .dash-subhead { font-size: 14px; color: var(--accent); margin: 18px 0 6px; }
+    .guide-step {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-top: 12px;
+    }
+    .guide-step h3 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      color: var(--accent);
+    }
+    .guide-step p, .guide-step li { font-size: 13px; color: #e2e8f0; margin: 4px 0; }
+    .guide-step ul, .guide-step ol { margin: 6px 0 0; padding-left: 18px; }
+    .guide-step code {
+      background: #020617;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 12px;
+      color: #7dd3fc;
+    }
   </style>
 </head>
 <body>
@@ -343,6 +364,7 @@
             <button class="tab" data-tab="dashboard">Dashboard</button>
             <button class="tab" data-tab="passwordless">Passwordless OTP</button>
             <button class="tab" data-tab="admin">Admin</button>
+            <button class="tab" data-tab="guide">Setup Guide</button>
           </div>
 
           <!-- TAB 1: SIGN IN (Adaptive: Password Only / OTP Only / Both / Either One) -->
@@ -744,6 +766,102 @@
             </div>
             <div id="adminUsersBanner" class="banner"></div>
             <div id="usersList" class="user-list"></div>
+          </div>
+
+          <!-- TAB 7: COMPLETE INTEGRATION & SETUP GUIDE -->
+          <div class="panel" id="panel-guide">
+            <div class="panel-head">
+              <h2>Complete Integration &amp; Setup Guide</h2>
+              <button type="button" id="btnGuideDownloadJs" class="guide-toggle">Download splitsynch-auth.js</button>
+            </div>
+            <p class="hint">Follow these 5 one-time steps to connect any website or app to this Auth Server. Once connected, changing Login Modes (Only Password / Only OTP / Both / Either / SMS) updates your website automatically with zero code changes.</p>
+
+            <div class="guide-step">
+              <h3>Step 1: Register Your Website &amp; Get an API Key</h3>
+              <ol>
+                <li>Open the <b>Register App</b> tab above.</li>
+                <li>Enter your <b>App Name</b>, <b>Your Name</b>, <b>Your Email</b>, and <b>1 Website Address</b> (e.g. <code>https://yourname.github.io</code> or <code>http://localhost:4000</code>).</li>
+                <li>Choose your starting <b>Sign-In Mode</b> (you can change it anytime later in <b>Admin</b>).</li>
+                <li>Verify the 6-digit email OTP and save the generated <code>otp_live_...</code> API key (shown only once).</li>
+              </ol>
+            </div>
+
+            <div class="guide-step">
+              <h3>Step 2: Download <code>splitsynch-auth.js</code> &amp; Where to Store It</h3>
+              <p>Click <b>Download splitsynch-auth.js</b> above (or in <b>Admin</b>) to download the single, zero-dependency file, then paste it into your app folder:</p>
+              <div class="table-wrap">
+                <table class="dash-table">
+                  <thead>
+                    <tr>
+                      <th>App Type</th>
+                      <th>Folder to Paste File</th>
+                      <th>Import Path</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><b>Node.js / Express</b> (with <code>public/</code>)</td>
+                      <td><code>public/splitsynch-auth.js</code></td>
+                      <td><code>./splitsynch-auth.js</code></td>
+                    </tr>
+                    <tr>
+                      <td><b>Plain HTML / GitHub Pages</b></td>
+                      <td>Same folder as <code>index.html</code></td>
+                      <td><code>./splitsynch-auth.js</code></td>
+                    </tr>
+                    <tr>
+                      <td><b>React / Vite / Vue</b></td>
+                      <td><code>src/lib/splitsynch-auth.js</code></td>
+                      <td><code>../lib/splitsynch-auth.js</code></td>
+                    </tr>
+                    <tr>
+                      <td><b>Next.js</b></td>
+                      <td><code>lib/splitsynch-auth.js</code></td>
+                      <td><code>@/lib/splitsynch-auth.js</code></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="hint" style="margin-top:8px;">Or skip downloading and import directly from <code id="guideSdkUrl"></code>.</p>
+            </div>
+
+            <div class="guide-step">
+              <h3>Step 3: Environment Variables to Create (in Your App's <code>.env</code>)</h3>
+              <p>Add <b>ONLY these 2 lines</b> to your other app's <code>.env</code> file (never put Gmail passwords or <code>ADMIN_SECRET</code> in other apps!):</p>
+              <pre id="guideEnvCode"></pre>
+              <ul>
+                <li><b>Vite / React:</b> Prefix with <code>VITE_</code> (<code>VITE_AUTH_BASE_URL</code>, <code>VITE_AUTH_APP_KEY</code>).</li>
+                <li><b>Next.js:</b> Prefix with <code>NEXT_PUBLIC_</code> (<code>NEXT_PUBLIC_AUTH_BASE_URL</code>, <code>NEXT_PUBLIC_AUTH_APP_KEY</code>).</li>
+                <li><b>GitHub Pages Deployments:</b> Save your <code>.env</code> inside GitHub <b>Settings -&gt; Secrets and variables -&gt; Actions -&gt; Secrets -&gt; <code>ENV_FILE</code></b> (not <i>Variables</i>), then re-run your deploy workflow.</li>
+              </ul>
+            </div>
+
+            <div class="guide-step">
+              <h3>Step 4: Mount the Self-Adapting Login Widget (1-Time Only)</h3>
+              <p>Add a container <code>&lt;div id="auth-widget"&gt;&lt;/div&gt;</code> and mount the widget once in your login page:</p>
+              <pre id="guideWidgetCode"></pre>
+              <div class="row">
+                <button type="button" class="secondary btn-sm" id="btnGuideCopyWidget">Copy Widget Snippet</button>
+              </div>
+            </div>
+
+            <div class="guide-step">
+              <h3>Step 5: Dynamic Login Modes (Zero Code Changes Forever)</h3>
+              <p>Switch your app's mode anytime from the <b>Admin</b> tab -&gt; click <b>Save</b>. Connected websites automatically adapt on next load:</p>
+              <ul>
+                <li><b>Only Password:</b> Validates password only (0 OTP emails sent).</li>
+                <li><b>Only OTP:</b> Passwordless Email/SMS OTP only (no password fields shown).</li>
+                <li><b>Both (Password + OTP):</b> Verifies password first, then emails 6-digit OTP (automatically skipped on the same trusted browser session; re-verified on new device or after browser/PC restart).</li>
+                <li><b>Either One:</b> Shows both Password and OTP — user signs in with whichever they prefer.</li>
+                <li><b>SMS OTP (Optional):</b> Refill &amp; enable SMS credits per app in <b>Admin</b> when needed.</li>
+              </ul>
+            </div>
+
+            <div class="guide-step">
+              <h3>Step 6 (Optional): Verify JWT Tokens on Your App's Backend</h3>
+              <p>To protect private API routes on your own backend, send the user's <code>Bearer</code> token to <code>/api/v1/auth/verify-token</code>:</p>
+              <pre id="guideBackendCode"></pre>
+            </div>
           </div>
         </section>
       </div>
@@ -1837,6 +1955,64 @@ Configured Auth Mode: ${mode} (changes dynamically from ${baseUrl} Admin without
 
     renderSession();
     syncSignInAuthMode();
+
+    // Populate Setup Guide dynamic snippets with live server origin
+    (function initSetupGuide() {
+      const origin = window.location.origin;
+      const sdkUrlEl = $('guideSdkUrl');
+      if (sdkUrlEl) sdkUrlEl.textContent = `${origin}/sdk/splitsynch-auth.js`;
+
+      const envEl = $('guideEnvCode');
+      if (envEl) {
+        envEl.textContent =
+          `AUTH_BASE_URL=${origin}\n` +
+          `AUTH_APP_KEY=otp_live_YOUR_APP_KEY_HERE`;
+      }
+
+      const widgetSnippet =
+        `<div id="auth-widget"></div>\n` +
+        `<script type="module">\n` +
+        `  import { mountAuthWidget } from './splitsynch-auth.js';\n\n` +
+        `  const widget = await mountAuthWidget({\n` +
+        `    container: '#auth-widget',\n` +
+        `    baseUrl: '${origin}', // or from .env AUTH_BASE_URL\n` +
+        `    appKey: 'otp_live_YOUR_APP_KEY_HERE', // from .env AUTH_APP_KEY\n` +
+        `    title: 'My App',\n` +
+        `    theme: 'light', // or 'dark'\n` +
+        `    onSuccess: (session, auth) => {\n` +
+        `      console.log('Logged in:', session.user);\n` +
+        `      // Unlock your app UI or redirect here\n` +
+        `    },\n` +
+        `  });\n` +
+        `</scr` + `ipt>`;
+
+      const widgetEl = $('guideWidgetCode');
+      if (widgetEl) widgetEl.textContent = widgetSnippet;
+
+      const backendEl = $('guideBackendCode');
+      if (backendEl) {
+        backendEl.textContent =
+          `const res = await fetch('${origin}/api/v1/auth/verify-token', {\n` +
+          `  method: 'POST',\n` +
+          `  headers: {\n` +
+          `    'Content-Type': 'application/json',\n` +
+          `    'X-App-Key': process.env.AUTH_APP_KEY,\n` +
+          `  },\n` +
+          `  body: JSON.stringify({ token: bearerToken }),\n` +
+          `});\n` +
+          `const { valid, user } = await res.json(); // valid === true`;
+      }
+
+      const dlBtn = $('btnGuideDownloadJs');
+      if (dlBtn) dlBtn.addEventListener('click', triggerSdkDownload);
+
+      const copyBtn = $('btnGuideCopyWidget');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', () =>
+          copyText(widgetSnippet, copyBtn, 'Copied Snippet!')
+        );
+      }
+    })();
   </script>
 </body>
 </html>
