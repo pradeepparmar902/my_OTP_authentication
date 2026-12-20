@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { after, before, describe, it } from 'node:test';
 import { OtpAuthClient } from '../sdk/otp-auth-client.js';
-import { createAuthServer } from '../src/server.js';
+import { createAuthServer } from '../src/app.js';
 
 /**
  * In-process fetch adapter that invokes the HTTP request handler directly.
