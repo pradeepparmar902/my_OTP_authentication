@@ -560,6 +560,10 @@
 
             <div id="regAppBanner" class="banner"></div>
             <div id="regAppResult" class="key-box hidden"></div>
+            <div id="regAppCopyRow" class="row hidden">
+              <button type="button" id="btnCopyRegEnv">Copy .env Snippet</button>
+              <button type="button" class="secondary" id="btnCopyRegPrompt">Copy Integration Prompt</button>
+            </div>
           </div>
 
           <!-- TAB 4.8: USAGE & CONTROL DASHBOARD -->
@@ -1063,7 +1067,11 @@
       });
       const data = await res.json();
       $('adminOutput').textContent = JSON.stringify(data, null, 2);
-      if (data.apiKey) $('appKey').value = data.apiKey;
+      if (data.apiKey) {
+        $('appKey').value = data.apiKey;
+        if (data.app?.id) sessionApiKeys.set(data.app.id, data.apiKey);
+        syncSignInAuthMode();
+      }
     });
 
     $('btnListApps').addEventListener('click', async () => {
@@ -1073,11 +1081,98 @@
       $('adminOutput').textContent = JSON.stringify(await res.json(), null, 2);
     });
 
+    // --- Ready-Made .env & Integration Prompt Builders (One-Click Copy) ---
+    const sessionApiKeys = new Map();
+
+    function buildEnvSnippet({ app, apiKey }) {
+      const baseUrl = window.location.origin;
+      const keyVal = apiKey || sessionApiKeys.get(app.id) || 'PASTE_YOUR_SAVED_otp_live_KEY';
+      const site = (app.allowedOrigins || ['*']).join(', ');
+      return [
+        `# Self-Hosted Email/SMS OTP & Password Auth (${app.name} — ${site})`,
+        `AUTH_BASE_URL=${baseUrl}`,
+        `AUTH_APP_KEY=${keyVal}`,
+        `# If Vite/React frontend, also expose as:`,
+        `# VITE_AUTH_BASE_URL=${baseUrl}`,
+        `# VITE_AUTH_APP_KEY=${keyVal}`,
+      ].join('\n');
+    }
+
+    function buildIntegrationPrompt({ app }) {
+      const baseUrl = window.location.origin;
+      const site = (app.allowedOrigins || ['*']).join(', ');
+      const mode = app.authMode || 'both';
+      return `Integrate our self-hosted Email/SMS OTP & Password Auth Server into this app (replacing Firebase Auth if present).
+
+App: ${app.name} (${site})
+Auth Server URL: ${baseUrl}
+Configured Auth Mode: ${mode}
+
+1. Environment Variables (already added in our .env file):
+   - Read \`AUTH_BASE_URL\` (\`${baseUrl}\`) and \`AUTH_APP_KEY\` from \`.env\`.
+   - If this is a Vite/React or Next.js frontend, map or expose them via \`VITE_AUTH_BASE_URL\` / \`VITE_AUTH_APP_KEY\` (or \`NEXT_PUBLIC_...\`) and document keys in \`.env.example\` without secrets.
+   - Never hardcode the API key in source files.
+
+2. Client SDK Setup:
+   - Fetch or copy the latest zero-dependency SDK from \`${baseUrl}/sdk/otp-auth-client.js\` into this project (e.g. \`src/lib/otp-auth-client.js\`) and initialize a shared \`OtpAuthClient({ baseUrl, appKey })\`.
+   - Every request sends \`X-App-Key\` automatically, and \`OtpAuthClient\` handles trusted-device \`deviceToken\` storage automatically.
+
+3. Adaptive Auth Modes & Trusted Device Sign-In:
+   - On login modal open, call \`auth.getAuthConfig()\` (\`GET /api/v1/auth/config\`) and adapt the UI to \`authMode\`:
+     - \`password_only\`: Show ONLY Email/Username + Password (no OTP input).
+     - \`otp_only\`: Show ONLY Email/Phone + 6-digit OTP (no password input).
+     - \`both\`: 2-step Password -> 6-digit Email OTP (automatically skipped on the same trusted device/browser session).
+     - \`either\`: Show BOTH Password and Email OTP options so the user can sign in with whichever one they prefer.
+   - On \`auth.signIn(...)\` and \`auth.signUp(...)\`: if \`res.otpRequired === false && res.accessToken\`, log the user in immediately without showing the OTP box. Only show the 6-digit OTP input when \`res.otpRequired === true\`.
+
+4. Connect All Auth Flows in the UI:
+   - Sign Up: \`auth.signUp({ email, password, username, phone, name })\` -> \`auth.verifySignUp({ email, otp })\` (if \`otpRequired === true\`).
+   - Sign In: \`auth.signIn({ identifier, password })\` -> \`auth.verifySignIn({ email: step1.email, otp })\` (if \`otpRequired === true\`).
+   - Passwordless / SMS OTP (when enabled): \`auth.requestOtp({ identifier, channel })\` -> \`auth.verifyOtp({ identifier, channel, otp })\`.
+   - Forgot Password: \`auth.forgotPassword({ email })\` -> \`auth.resetPassword({ email, otp, newPassword })\`.
+   - Forgot Email: \`auth.forgotEmail({ query })\` (username or E.164 phone) -> display masked hint (\`message\`).
+   - Session & Logout: \`auth.getSession()\`, \`auth.getProfile()\`, \`auth.fetchWithAuth(url, options)\`, and \`auth.logout()\`.
+
+5. Backend Token Verification (if this app has a backend server):
+   - Protect private routes by reading \`Authorization: Bearer <token>\` and verifying it with:
+     \`POST \${AUTH_BASE_URL}/api/v1/auth/verify-token\`
+     Headers: \`{ "Content-Type": "application/json", "X-App-Key": AUTH_APP_KEY }\`
+     Body: \`{ "token": "<bearerToken>" }\`
+   - Allow the request when \`valid === true\` and attach \`user\` (\`id\`, \`email\`, \`username\`, \`metadata\`).
+
+6. Verify:
+   - Test Sign Up, Sign In (respecting \`authMode\` & Trusted Device), Forgot Password, Forgot Email, and Logout end-to-end against \`${baseUrl}\`.`;
+    }
+
+    async function copyText(text, btn, doneLabel = 'Copied!') {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      if (btn) {
+        const prev = btn.textContent;
+        btn.textContent = doneLabel;
+        setTimeout(() => {
+          btn.textContent = prev;
+        }, 1800);
+      }
+    }
+
     // --- 4.5. Self-Service Developer App Registration ---
     let pendingRegId = '';
+    let lastRegistered = null;
 
     $('btnRegAppRequest').addEventListener('click', async () => {
       $('regAppResult').classList.add('hidden');
+      $('regAppCopyRow').classList.add('hidden');
       try {
         const res = await fetch('/api/v1/apps/register/request', {
           method: 'POST',
@@ -1118,18 +1213,37 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Verification failed');
-        showBanner('regAppBanner', `App "${data.app.name}" registered! Save your API key below (shown only once).`);
+        sessionApiKeys.set(data.app.id, data.apiKey);
+        lastRegistered = data;
+        showBanner('regAppBanner', `App "${data.app.name}" registered! Copy your .env or Integration Prompt below.`);
         const box = $('regAppResult');
         box.classList.remove('hidden');
         box.textContent =
           `APP ID: ${data.app.id}\n` +
           `ALLOWED WEBSITES: ${data.app.allowedOrigins.join(', ')}\n\n` +
-          `# Add these 2 lines to your other app's .env:\n` +
-          `AUTH_BASE_URL=${window.location.origin}\n` +
-          `AUTH_APP_KEY=${data.apiKey}`;
+          buildEnvSnippet({ app: data.app, apiKey: data.apiKey });
+        $('regAppCopyRow').classList.remove('hidden');
       } catch (err) {
         showBanner('regAppBanner', err.message, false);
       }
+    });
+
+    $('btnCopyRegEnv').addEventListener('click', () => {
+      if (!lastRegistered) return;
+      copyText(
+        buildEnvSnippet({ app: lastRegistered.app, apiKey: lastRegistered.apiKey }),
+        $('btnCopyRegEnv'),
+        'Copied .env!'
+      );
+    });
+
+    $('btnCopyRegPrompt').addEventListener('click', () => {
+      if (!lastRegistered) return;
+      copyText(
+        buildIntegrationPrompt({ app: lastRegistered.app }),
+        $('btnCopyRegPrompt'),
+        'Copied Prompt!'
+      );
     });
 
     // --- Admin Apps Management ---
@@ -1320,7 +1434,35 @@
             }
           });
 
-          actions.append(modeSelect, limitInput, saveLimitBtn, refillInput, refillBtn, smsToggleBtn, toggleBtn);
+          const copyEnvBtn = document.createElement('button');
+          copyEnvBtn.className = 'secondary btn-sm';
+          copyEnvBtn.textContent = 'Copy .env';
+          copyEnvBtn.title = 'Copy ready-made .env snippet for this app';
+          copyEnvBtn.addEventListener('click', () => {
+            copyText(buildEnvSnippet({ app }), copyEnvBtn, 'Copied .env!');
+            showBanner('adminAppsBanner', `Copied .env snippet for "${app.name}" (${window.location.origin}).`);
+          });
+
+          const copyPromptBtn = document.createElement('button');
+          copyPromptBtn.className = 'secondary btn-sm';
+          copyPromptBtn.textContent = 'Copy Prompt';
+          copyPromptBtn.title = 'Copy ready-made Antigravity integration prompt for this app';
+          copyPromptBtn.addEventListener('click', () => {
+            copyText(buildIntegrationPrompt({ app }), copyPromptBtn, 'Copied Prompt!');
+            showBanner('adminAppsBanner', `Copied integration prompt for "${app.name}" — paste it into your other app's chat!`);
+          });
+
+          actions.append(
+            modeSelect,
+            limitInput,
+            saveLimitBtn,
+            refillInput,
+            refillBtn,
+            smsToggleBtn,
+            copyEnvBtn,
+            copyPromptBtn,
+            toggleBtn
+          );
           item.append(info, actions);
           listEl.append(item);
         }
