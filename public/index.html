@@ -326,7 +326,7 @@
       </div>
       <div class="app-key-bar">
         <label for="appKey">X-App-Key:</label>
-        <input id="appKey" value="demo_app_key_change_me" />
+        <input id="appKey" placeholder="otp_live_..." />
       </div>
     </header>
 
@@ -762,7 +762,7 @@
         <section class="card">
           <h2>Register a New App (Multi-App Admin)</h2>
           <label for="adminSecret">Admin Secret (X-Admin-Secret)</label>
-          <input id="adminSecret" value="dev_admin_secret_change_me" />
+          <input id="adminSecret" type="password" placeholder="Enter your ADMIN_SECRET" />
 
           <label for="newAppName">App Name</label>
           <input id="newAppName" placeholder="e.g. My Portfolio App" />
@@ -787,6 +787,23 @@
     import { OtpAuthClient } from '/sdk/otp-auth-client.js';
 
     const $ = (id) => document.getElementById(id);
+
+    // Remember Admin Secret in sessionStorage (survives page refresh; clears on browser close)
+    // and App Key in localStorage. Only prefill dev defaults on localhost.
+    const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    $('appKey').value =
+      localStorage.getItem('otp_ui_app_key') || (isLocalHost ? 'demo_app_key_change_me' : '');
+    $('adminSecret').value =
+      sessionStorage.getItem('otp_ui_admin_secret') ||
+      (isLocalHost ? 'dev_admin_secret_change_me' : '');
+
+    $('appKey').addEventListener('input', () => {
+      localStorage.setItem('otp_ui_app_key', $('appKey').value.trim());
+    });
+    $('adminSecret').addEventListener('input', () => {
+      sessionStorage.setItem('otp_ui_admin_secret', $('adminSecret').value.trim());
+    });
+
     const getClient = () => new OtpAuthClient({
       baseUrl: window.location.origin,
       appKey: $('appKey').value.trim(),
@@ -1070,6 +1087,7 @@
       $('adminOutput').textContent = JSON.stringify(data, null, 2);
       if (data.apiKey) {
         $('appKey').value = data.apiKey;
+        localStorage.setItem('otp_ui_app_key', data.apiKey);
         if (data.app?.id) sessionApiKeys.set(data.app.id, data.apiKey);
         syncSignInAuthMode();
       }
