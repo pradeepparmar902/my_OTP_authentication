@@ -858,4 +858,13 @@ describe('OTP Auth Server — Full Integration Suite', () => {
       (err) => err.status === 402 && err.code === 'INSUFFICIENT_SMS_CREDITS'
     );
   });
+
+  it('Serves drop-in hosted Login Widget at /sdk/auth-widget.js', async () => {
+    const res = await fetchImpl(`${baseUrl}/sdk/auth-widget.js`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type') || '', /application\/javascript/);
+    const body = await res.text();
+    assert.match(body, /export async function mountAuthWidget/);
+    assert.match(body, /getAuthConfig/);
+  });
 });

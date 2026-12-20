@@ -18,6 +18,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '../../public');
 const SDK_PATH = path.resolve(__dirname, '../../sdk/otp-auth-client.js');
+const WIDGET_PATH = path.resolve(__dirname, '../../sdk/auth-widget.js');
 
 function serveFile(res, filePath, contentType) {
   if (!fs.existsSync(filePath)) {
@@ -56,6 +57,11 @@ export function createRequestHandler({ authService, config }) {
 
       if (method === 'GET' && pathname === '/sdk/otp-auth-client.js') {
         serveFile(res, SDK_PATH, 'application/javascript; charset=utf-8');
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/sdk/auth-widget.js') {
+        serveFile(res, WIDGET_PATH, 'application/javascript; charset=utf-8');
         return;
       }
 

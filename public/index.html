@@ -562,6 +562,7 @@
             <div id="regAppResult" class="key-box hidden"></div>
             <div id="regAppCopyRow" class="row hidden">
               <button type="button" id="btnCopyRegEnv">Copy .env Snippet</button>
+              <button type="button" class="secondary" id="btnCopyRegWidget">Copy Drop-In Widget Code</button>
               <button type="button" class="secondary" id="btnCopyRegPrompt">Copy Integration Prompt</button>
             </div>
           </div>
@@ -1098,50 +1099,66 @@
       ].join('\n');
     }
 
+    function buildWidgetSnippet({ app, apiKey }) {
+      const baseUrl = window.location.origin;
+      const keyVal = apiKey || sessionApiKeys.get(app.id) || 'PASTE_YOUR_SAVED_otp_live_KEY';
+      return `<!-- Drop-In Self-Adapting Login Widget (${app.name}) -->
+<!-- Automatically switches between Only Password, Only OTP, Both, Either & SMS from ${baseUrl} -->
+<div id="auth-widget"></div>
+<script type="module">
+  import { mountAuthWidget } from '${baseUrl}/sdk/auth-widget.js';
+
+  mountAuthWidget({
+    container: '#auth-widget',
+    baseUrl: '${baseUrl}',
+    appKey: '${keyVal}',
+    title: '${app.name}',
+    theme: 'light', // or 'dark'
+    onSuccess: (session, auth) => {
+      console.log('Signed in user:', session.user);
+      // Redirect or unlock your app UI here
+    },
+  });
+</script>`;
+    }
+
     function buildIntegrationPrompt({ app }) {
       const baseUrl = window.location.origin;
       const site = (app.allowedOrigins || ['*']).join(', ');
       const mode = app.authMode || 'both';
-      return `Integrate our self-hosted Email/SMS OTP & Password Auth Server into this app (replacing Firebase Auth if present).
+      return `Integrate our self-hosted Drop-In Login Widget from ${baseUrl} into this app (replacing Firebase Auth / custom login forms if present).
 
 App: ${app.name} (${site})
 Auth Server URL: ${baseUrl}
-Configured Auth Mode: ${mode}
+Configured Auth Mode: ${mode} (changes dynamically from ${baseUrl} Admin without code changes!)
 
 1. Environment Variables (already added in our .env file):
    - Read \`AUTH_BASE_URL\` (\`${baseUrl}\`) and \`AUTH_APP_KEY\` from \`.env\`.
-   - If this is a Vite/React or Next.js frontend, map or expose them via \`VITE_AUTH_BASE_URL\` / \`VITE_AUTH_APP_KEY\` (or \`NEXT_PUBLIC_...\`) and document keys in \`.env.example\` without secrets.
-   - Never hardcode the API key in source files.
+   - If Vite/React or Next.js, expose via \`VITE_AUTH_BASE_URL\` / \`VITE_AUTH_APP_KEY\` (or \`NEXT_PUBLIC_...\`).
 
-2. Client SDK Setup:
-   - Fetch or copy the latest zero-dependency SDK from \`${baseUrl}/sdk/otp-auth-client.js\` into this project (e.g. \`src/lib/otp-auth-client.js\`) and initialize a shared \`OtpAuthClient({ baseUrl, appKey })\`.
-   - Every request sends \`X-App-Key\` automatically, and \`OtpAuthClient\` handles trusted-device \`deviceToken\` storage automatically.
+2. Mount the Hosted Drop-In Login Widget (NO need to build login/OTP/forgot forms manually!):
+   - Import \`mountAuthWidget\` directly from \`${baseUrl}/sdk/auth-widget.js\`:
+     \`\`\`js
+     import { mountAuthWidget } from '${baseUrl}/sdk/auth-widget.js';
+     const widget = await mountAuthWidget({
+       container: '#auth-widget',
+       baseUrl,
+       appKey,
+       title: '${app.name}',
+       theme: 'light', // or 'dark'
+       onSuccess: (session, auth) => {
+         // User is signed in! Save/use session.user & session.accessToken, unlock app UI.
+       },
+     });
+     \`\`\`
+   - The widget automatically calls \`GET /api/v1/auth/config\` and dynamically renders **Only Password**, **Only OTP**, **Both (Password + OTP)**, or **Either One** (plus SMS OTP when enabled, Trusted Device OTP skipping, Sign Up, Forgot Password, and Forgot Email).
+   - Use \`widget.client.getSession()\`, \`widget.client.fetchWithAuth(url, options)\`, and \`widget.client.logout()\` for session management.
 
-3. Adaptive Auth Modes & Trusted Device Sign-In:
-   - On login modal open, call \`auth.getAuthConfig()\` (\`GET /api/v1/auth/config\`) and adapt the UI to \`authMode\`:
-     - \`password_only\`: Show ONLY Email/Username + Password (no OTP input).
-     - \`otp_only\`: Show ONLY Email/Phone + 6-digit OTP (no password input).
-     - \`both\`: 2-step Password -> 6-digit Email OTP (automatically skipped on the same trusted device/browser session).
-     - \`either\`: Show BOTH Password and Email OTP options so the user can sign in with whichever one they prefer.
-   - On \`auth.signIn(...)\` and \`auth.signUp(...)\`: if \`res.otpRequired === false && res.accessToken\`, log the user in immediately without showing the OTP box. Only show the 6-digit OTP input when \`res.otpRequired === true\`.
-
-4. Connect All Auth Flows in the UI:
-   - Sign Up: \`auth.signUp({ email, password, username, phone, name })\` -> \`auth.verifySignUp({ email, otp })\` (if \`otpRequired === true\`).
-   - Sign In: \`auth.signIn({ identifier, password })\` -> \`auth.verifySignIn({ email: step1.email, otp })\` (if \`otpRequired === true\`).
-   - Passwordless / SMS OTP (when enabled): \`auth.requestOtp({ identifier, channel })\` -> \`auth.verifyOtp({ identifier, channel, otp })\`.
-   - Forgot Password: \`auth.forgotPassword({ email })\` -> \`auth.resetPassword({ email, otp, newPassword })\`.
-   - Forgot Email: \`auth.forgotEmail({ query })\` (username or E.164 phone) -> display masked hint (\`message\`).
-   - Session & Logout: \`auth.getSession()\`, \`auth.getProfile()\`, \`auth.fetchWithAuth(url, options)\`, and \`auth.logout()\`.
-
-5. Backend Token Verification (if this app has a backend server):
-   - Protect private routes by reading \`Authorization: Bearer <token>\` and verifying it with:
+3. Backend Token Verification (if this app has a backend server):
+   - Verify \`Authorization: Bearer <token>\` via:
      \`POST \${AUTH_BASE_URL}/api/v1/auth/verify-token\`
      Headers: \`{ "Content-Type": "application/json", "X-App-Key": AUTH_APP_KEY }\`
-     Body: \`{ "token": "<bearerToken>" }\`
-   - Allow the request when \`valid === true\` and attach \`user\` (\`id\`, \`email\`, \`username\`, \`metadata\`).
-
-6. Verify:
-   - Test Sign Up, Sign In (respecting \`authMode\` & Trusted Device), Forgot Password, Forgot Email, and Logout end-to-end against \`${baseUrl}\`.`;
+     Body: \`{ "token": "<bearerToken>" }\``;
     }
 
     async function copyText(text, btn, doneLabel = 'Copied!') {
@@ -1234,6 +1251,15 @@ Configured Auth Mode: ${mode}
         buildEnvSnippet({ app: lastRegistered.app, apiKey: lastRegistered.apiKey }),
         $('btnCopyRegEnv'),
         'Copied .env!'
+      );
+    });
+
+    $('btnCopyRegWidget').addEventListener('click', () => {
+      if (!lastRegistered) return;
+      copyText(
+        buildWidgetSnippet({ app: lastRegistered.app, apiKey: lastRegistered.apiKey }),
+        $('btnCopyRegWidget'),
+        'Copied Widget!'
       );
     });
 
@@ -1443,6 +1469,15 @@ Configured Auth Mode: ${mode}
             showBanner('adminAppsBanner', `Copied .env snippet for "${app.name}" (${window.location.origin}).`);
           });
 
+          const copyWidgetBtn = document.createElement('button');
+          copyWidgetBtn.className = 'secondary btn-sm';
+          copyWidgetBtn.textContent = 'Copy Widget';
+          copyWidgetBtn.title = 'Copy 1-line drop-in Login Widget code for this app';
+          copyWidgetBtn.addEventListener('click', () => {
+            copyText(buildWidgetSnippet({ app }), copyWidgetBtn, 'Copied Widget!');
+            showBanner('adminAppsBanner', `Copied drop-in Login Widget code for "${app.name}"!`);
+          });
+
           const copyPromptBtn = document.createElement('button');
           copyPromptBtn.className = 'secondary btn-sm';
           copyPromptBtn.textContent = 'Copy Prompt';
@@ -1460,6 +1495,7 @@ Configured Auth Mode: ${mode}
             refillBtn,
             smsToggleBtn,
             copyEnvBtn,
+            copyWidgetBtn,
             copyPromptBtn,
             toggleBtn
           );
