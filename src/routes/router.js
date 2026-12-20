@@ -33,6 +33,17 @@ function serveFile(res, filePath, contentType) {
   res.end(content);
 }
 
+function buildStandaloneAuthSdk() {
+  const clientCode = fs
+    .readFileSync(SDK_PATH, 'utf8')
+    .replace(/export\s+default\s+OtpAuthClient;\s*$/m, '');
+  const widgetCode = fs
+    .readFileSync(WIDGET_PATH, 'utf8')
+    .replace(/^import\s+\{\s*OtpAuthClient\s*\}\s+from\s+['"]\.\/otp-auth-client\.js['"];\s*/m, '')
+    .replace(/^export\s+\{\s*OtpAuthClient\s*\};\s*/m, '');
+  return `// Standalone Drop-In Auth SDK + Self-Adapting Login Widget\n// Copy this single file into any project folder — zero external dependencies.\n\n${clientCode.trim()}\n\n${widgetCode.trim()}\n`;
+}
+
 export function createRequestHandler({ authService, config }) {
   return async function handleRequest(req, res) {
     const origin = req.headers.origin;
@@ -62,6 +73,20 @@ export function createRequestHandler({ authService, config }) {
 
       if (method === 'GET' && pathname === '/sdk/auth-widget.js') {
         serveFile(res, WIDGET_PATH, 'application/javascript; charset=utf-8');
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/sdk/splitsynch-auth.js') {
+        const bundle = Buffer.from(buildStandaloneAuthSdk(), 'utf8');
+        const headers = {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Content-Length': bundle.length,
+        };
+        if (url.searchParams.get('download') === '1') {
+          headers['Content-Disposition'] = 'attachment; filename="splitsynch-auth.js"';
+        }
+        res.writeHead(200, headers);
+        res.end(bundle);
         return;
       }
 

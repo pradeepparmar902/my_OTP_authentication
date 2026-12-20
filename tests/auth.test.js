@@ -859,12 +859,20 @@ describe('OTP Auth Server — Full Integration Suite', () => {
     );
   });
 
-  it('Serves drop-in hosted Login Widget at /sdk/auth-widget.js', async () => {
+  it('Serves drop-in hosted Login Widget at /sdk/auth-widget.js and downloadable bundle at /sdk/splitsynch-auth.js', async () => {
     const res = await fetchImpl(`${baseUrl}/sdk/auth-widget.js`);
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-type') || '', /application\/javascript/);
     const body = await res.text();
     assert.match(body, /export async function mountAuthWidget/);
     assert.match(body, /getAuthConfig/);
+
+    const dlRes = await fetchImpl(`${baseUrl}/sdk/splitsynch-auth.js?download=1`);
+    assert.equal(dlRes.status, 200);
+    assert.match(dlRes.headers.get('content-disposition') || '', /attachment; filename="splitsynch-auth\.js"/);
+    const bundle = await dlRes.text();
+    assert.match(bundle, /export class OtpAuthClient/);
+    assert.match(bundle, /export async function mountAuthWidget/);
+    assert.doesNotMatch(bundle, /\.\/otp-auth-client\.js/);
   });
 });

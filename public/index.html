@@ -563,6 +563,7 @@
             <div id="regAppCopyRow" class="row hidden">
               <button type="button" id="btnCopyRegEnv">Copy .env Snippet</button>
               <button type="button" class="secondary" id="btnCopyRegWidget">Copy Drop-In Widget Code</button>
+              <button type="button" class="secondary" id="btnDownloadRegJs">Download splitsynch-auth.js</button>
               <button type="button" class="secondary" id="btnCopyRegPrompt">Copy Integration Prompt</button>
             </div>
           </div>
@@ -1272,12 +1273,29 @@ Configured Auth Mode: ${mode} (changes dynamically from ${baseUrl} Admin without
       );
     });
 
+    function triggerSdkDownload() {
+      const a = document.createElement('a');
+      a.href = '/sdk/splitsynch-auth.js?download=1';
+      a.download = 'splitsynch-auth.js';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
     $('btnCopyRegWidget').addEventListener('click', () => {
       if (!lastRegistered) return;
       copyText(
         buildWidgetSnippet({ app: lastRegistered.app, apiKey: lastRegistered.apiKey }),
         $('btnCopyRegWidget'),
         'Copied Widget!'
+      );
+    });
+
+    $('btnDownloadRegJs').addEventListener('click', () => {
+      triggerSdkDownload();
+      showBanner(
+        'regAppBanner',
+        'Downloaded splitsynch-auth.js! Paste this single file into your app folder and import { mountAuthWidget } from "./splitsynch-auth.js".'
       );
     });
 
@@ -1496,6 +1514,18 @@ Configured Auth Mode: ${mode} (changes dynamically from ${baseUrl} Admin without
             showBanner('adminAppsBanner', `Copied drop-in Login Widget code for "${app.name}"!`);
           });
 
+          const downloadJsBtn = document.createElement('button');
+          downloadJsBtn.className = 'secondary btn-sm';
+          downloadJsBtn.textContent = 'Download .js';
+          downloadJsBtn.title = 'Download standalone splitsynch-auth.js (copy straight into your app folder)';
+          downloadJsBtn.addEventListener('click', () => {
+            triggerSdkDownload();
+            showBanner(
+              'adminAppsBanner',
+              `Downloaded splitsynch-auth.js for "${app.name}"! Copy it into your project folder.`
+            );
+          });
+
           const copyPromptBtn = document.createElement('button');
           copyPromptBtn.className = 'secondary btn-sm';
           copyPromptBtn.textContent = 'Copy Prompt';
@@ -1514,6 +1544,7 @@ Configured Auth Mode: ${mode} (changes dynamically from ${baseUrl} Admin without
             smsToggleBtn,
             copyEnvBtn,
             copyWidgetBtn,
+            downloadJsBtn,
             copyPromptBtn,
             toggleBtn
           );
