@@ -170,6 +170,7 @@ export async function mountAuthWidget({
     allowPasswordlessOtp: false,
     requireBoth: true,
     smsEnabled: false,
+    whatsappEnabled: false,
   };
 
   let view = 'signin'; // signin | signup | forgot_pw | forgot_email
@@ -198,12 +199,22 @@ export async function mountAuthWidget({
     const heading = title || config.appName || 'Welcome';
     const themeCss = THEMES[theme === 'dark' ? 'dark' : 'light'];
 
-    const channelSelectorHtml = config.smsEnabled
+    const hasPhoneChannels = config.smsEnabled || config.whatsappEnabled;
+    if (
+      (pendingChannel === 'sms' && !config.smsEnabled) ||
+      (pendingChannel === 'whatsapp' && !config.whatsappEnabled)
+    ) {
+      pendingChannel = 'email';
+    }
+    const isPhoneChannel = pendingChannel === 'sms' || pendingChannel === 'whatsapp';
+
+    const channelSelectorHtml = hasPhoneChannels
       ? `
         <label class="aw-label" for="awChannel">OTP Channel</label>
         <select id="awChannel" class="aw-select">
           <option value="email"${pendingChannel === 'email' ? ' selected' : ''}>Email OTP</option>
-          <option value="sms"${pendingChannel === 'sms' ? ' selected' : ''}>SMS OTP (Phone)</option>
+          ${config.smsEnabled ? `<option value="sms"${pendingChannel === 'sms' ? ' selected' : ''}>SMS OTP (Phone)</option>` : ''}
+          ${config.whatsappEnabled ? `<option value="whatsapp"${pendingChannel === 'whatsapp' ? ' selected' : ''}>WhatsApp OTP (Phone)</option>` : ''}
         </select>
       `
       : '';
@@ -255,8 +266,8 @@ export async function mountAuthWidget({
             ? `
           <div id="awOtpOnlyBlock">
             ${channelSelectorHtml}
-            <label class="aw-label" for="awOtpIdentifier">${pendingChannel === 'sms' ? 'Phone Number (+91...)' : 'Email Address'}</label>
-            <input id="awOtpIdentifier" class="aw-input" value="${pendingEmail}" placeholder="${pendingChannel === 'sms' ? '+919876543210' : 'you@example.com'}" />
+            <label class="aw-label" for="awOtpIdentifier">${isPhoneChannel ? 'Phone Number (+91...)' : 'Email Address'}</label>
+            <input id="awOtpIdentifier" class="aw-input" value="${pendingEmail}" placeholder="${isPhoneChannel ? '+919876543210' : 'you@example.com'}" />
             <button id="awBtnReqOtp" class="aw-btn${mode === 'either' ? ' secondary' : ''}">Send 6-Digit OTP</button>
 
             ${
@@ -439,7 +450,9 @@ export async function mountAuthWidget({
           const res = await client.requestOtp({ identifier, channel: pendingChannel });
           pendingEmail = res.identifier;
           step = 2;
-          setBanner(`6-digit OTP sent via ${res.channel}. Check your ${res.channel === 'sms' ? 'phone' : 'email'}!`, true);
+          const destLabel =
+            res.channel === 'whatsapp' ? 'WhatsApp' : res.channel === 'sms' ? 'phone' : 'email';
+          setBanner(`6-digit OTP sent via ${res.channel}. Check your ${destLabel}!`, true);
         } catch (err) {
           handleError(err);
         } finally {

@@ -31,10 +31,22 @@ export class AuthDatabase {
         auth_mode TEXT NOT NULL DEFAULT 'both',
         sms_enabled INTEGER NOT NULL DEFAULT 0,
         sms_credits INTEGER NOT NULL DEFAULT 0,
+        whatsapp_enabled INTEGER NOT NULL DEFAULT 0,
+        whatsapp_credits INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS sms_credit_ledger (
+        id TEXT PRIMARY KEY,
+        app_id TEXT NOT NULL,
+        delta INTEGER NOT NULL,
+        balance_after INTEGER NOT NULL,
+        reason TEXT,
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS whatsapp_credit_ledger (
         id TEXT PRIMARY KEY,
         app_id TEXT NOT NULL,
         delta INTEGER NOT NULL,
@@ -145,6 +157,8 @@ export class AuthDatabase {
     this._ensureColumn('apps', 'auth_mode', "TEXT NOT NULL DEFAULT 'both'");
     this._ensureColumn('apps', 'sms_enabled', 'INTEGER NOT NULL DEFAULT 0');
     this._ensureColumn('apps', 'sms_credits', 'INTEGER NOT NULL DEFAULT 0');
+    this._ensureColumn('apps', 'whatsapp_enabled', 'INTEGER NOT NULL DEFAULT 0');
+    this._ensureColumn('apps', 'whatsapp_credits', 'INTEGER NOT NULL DEFAULT 0');
     this._ensureColumn('pending_app_registrations', 'auth_mode', "TEXT NOT NULL DEFAULT 'both'");
     this._ensureColumn('users', 'username', 'TEXT');
     this._ensureColumn('users', 'password_hash', 'TEXT');
@@ -187,11 +201,13 @@ export class AuthDatabase {
     authMode = 'both',
     smsEnabled = false,
     smsCredits = 0,
+    whatsappEnabled = false,
+    whatsappCredits = 0,
   }) {
     const now = Math.floor(Date.now() / 1000);
     const stmt = this.db.prepare(`
-      INSERT INTO apps (id, name, api_key_hash, user_pool, allowed_origins, owner_name, owner_email, website_url, description, status, daily_otp_limit, auth_mode, sms_enabled, sms_credits, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO apps (id, name, api_key_hash, user_pool, allowed_origins, owner_name, owner_email, website_url, description, status, daily_otp_limit, auth_mode, sms_enabled, sms_credits, whatsapp_enabled, whatsapp_credits, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     stmt.run(
       id,
@@ -208,6 +224,8 @@ export class AuthDatabase {
       authMode || 'both',
       smsEnabled ? 1 : 0,
       Number.isFinite(smsCredits) ? Math.max(0, Math.floor(smsCredits)) : 0,
+      whatsappEnabled ? 1 : 0,
+      Number.isFinite(whatsappCredits) ? Math.max(0, Math.floor(whatsappCredits)) : 0,
       now
     );
     return this.getAppById(id);
@@ -215,14 +233,25 @@ export class AuthDatabase {
 
   updateApp(
     id,
-    { websiteUrl, allowedOrigins, status, description, dailyOtpLimit, authMode, smsEnabled, smsCredits }
+    {
+      websiteUrl,
+      allowedOrigins,
+      status,
+      description,
+      dailyOtpLimit,
+      authMode,
+      smsEnabled,
+      smsCredits,
+      whatsappEnabled,
+      whatsappCredits,
+    }
   ) {
     const current = this.getAppById(id);
     if (!current) return null;
     this.db
       .prepare(
         `UPDATE apps
-         SET website_url = ?, allowed_origins = ?, status = ?, description = ?, daily_otp_limit = ?, auth_mode = ?, sms_enabled = ?, sms_credits = ?
+         SET website_url = ?, allowed_origins = ?, status = ?, description = ?, daily_otp_limit = ?, auth_mode = ?, sms_enabled = ?, sms_credits = ?, whatsapp_enabled = ?, whatsapp_credits = ?
          WHERE id = ?`
       )
       .run(
@@ -238,6 +267,16 @@ export class AuthDatabase {
         smsCredits !== undefined
           ? Math.max(0, Math.floor(Number(smsCredits) || 0))
           : current.smsCredits,
+        whatsappEnabled !== undefined
+          ? whatsappEnabled
+            ? 1
+            : 0
+          : current.whatsappEnabled
+            ? 1
+            : 0,
+        whatsappCredits !== undefined
+          ? Math.max(0, Math.floor(Number(whatsappCredits) || 0))
+          : current.whatsappCredits,
         id
       );
     return this.getAppById(id);
@@ -289,6 +328,58 @@ export class AuthDatabase {
     return { ok: true, remainingCredits: updated.smsCredits };
   }
 
+  refillAppWhatsappCredits({
+    ledgerId,
+    appId,
+    amount,
+    reason = 'admin_refill',
+    activateWhatsapp = true,
+  }) {
+    const current = this.getAppById(appId);
+    if (!current) return null;
+    const now = Math.floor(Date.now() / 1000);
+    const nextBalance = current.whatsappCredits + amount;
+    const nextEnabled = activateWhatsapp ? 1 : current.whatsappEnabled ? 1 : 0;
+
+    this.db
+      .prepare('UPDATE apps SET whatsapp_credits = ?, whatsapp_enabled = ? WHERE id = ?')
+      .run(nextBalance, nextEnabled, appId);
+
+    this.db
+      .prepare(
+        `INSERT INTO whatsapp_credit_ledger (id, app_id, delta, balance_after, reason, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(ledgerId, appId, amount, nextBalance, reason, now);
+
+    return this.getAppById(appId);
+  }
+
+  deductAppWhatsappCredit({ ledgerId, appId, reason = 'whatsapp_otp' }) {
+    const result = this.db
+      .prepare(
+        `UPDATE apps
+         SET whatsapp_credits = whatsapp_credits - 1
+         WHERE id = ? AND whatsapp_enabled = 1 AND whatsapp_credits > 0`
+      )
+      .run(appId);
+
+    if (result.changes === 0) {
+      return { ok: false, remainingCredits: this.getAppById(appId)?.whatsappCredits || 0 };
+    }
+
+    const updated = this.getAppById(appId);
+    const now = Math.floor(Date.now() / 1000);
+    this.db
+      .prepare(
+        `INSERT INTO whatsapp_credit_ledger (id, app_id, delta, balance_after, reason, created_at)
+         VALUES (?, ?, -1, ?, ?, ?)`
+      )
+      .run(ledgerId, appId, updated.whatsappCredits, reason, now);
+
+    return { ok: true, remainingCredits: updated.whatsappCredits };
+  }
+
   getAppById(id) {
     const row = this.db.prepare('SELECT * FROM apps WHERE id = ?').get(id);
     return row ? this._formatApp(row) : null;
@@ -321,6 +412,8 @@ export class AuthDatabase {
       authMode: row.auth_mode || 'both',
       smsEnabled: Boolean(row.sms_enabled),
       smsCredits: Number(row.sms_credits || 0),
+      whatsappEnabled: Boolean(row.whatsapp_enabled),
+      whatsappCredits: Number(row.whatsapp_credits || 0),
       createdAt: row.created_at,
     };
   }
@@ -739,11 +832,17 @@ export class AuthDatabase {
         `SELECT COUNT(*) AS cnt FROM otp_codes WHERE channel = 'sms' AND created_at >= ?`
       )
       .get(startOfToday);
+    const whatsappOtpsTodayRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM otp_codes WHERE channel = 'whatsapp' AND created_at >= ?`
+      )
+      .get(startOfToday);
     const appRegOtpsTodayRow = this.db
       .prepare(`SELECT COUNT(*) AS cnt FROM pending_app_registrations WHERE created_at >= ?`)
       .get(startOfToday);
     const emailsToday = (emailOtpsTodayRow?.cnt || 0) + (appRegOtpsTodayRow?.cnt || 0);
     const smsToday = Number(smsOtpsTodayRow?.cnt || 0);
+    const whatsappToday = Number(whatsappOtpsTodayRow?.cnt || 0);
 
     const totalOtpsRow = this.db.prepare('SELECT COUNT(*) AS cnt FROM otp_codes').get();
     const totalUsersRow = this.db.prepare('SELECT COUNT(*) AS cnt FROM users').get();
@@ -769,9 +868,12 @@ export class AuthDatabase {
            COALESCE(a.auth_mode, 'both') AS authMode,
            COALESCE(a.sms_enabled, 0) AS smsEnabled,
            COALESCE(a.sms_credits, 0) AS smsCredits,
+           COALESCE(a.whatsapp_enabled, 0) AS whatsappEnabled,
+           COALESCE(a.whatsapp_credits, 0) AS whatsappCredits,
            COUNT(o.id) AS otpsAllTime,
            SUM(CASE WHEN o.created_at >= ? THEN 1 ELSE 0 END) AS otpsToday,
            SUM(CASE WHEN o.channel = 'sms' AND o.created_at >= ? THEN 1 ELSE 0 END) AS smsToday,
+           SUM(CASE WHEN o.channel = 'whatsapp' AND o.created_at >= ? THEN 1 ELSE 0 END) AS whatsappToday,
            SUM(CASE WHEN o.created_at >= ? THEN 1 ELSE 0 END) AS otpsLast7Days,
            COUNT(DISTINCT o.identifier) AS uniqueEmails,
            MAX(o.created_at) AS lastActivityAt
@@ -780,7 +882,7 @@ export class AuthDatabase {
          GROUP BY a.id
          ORDER BY otpsToday DESC, otpsAllTime DESC, a.created_at DESC`
       )
-      .all(startOfToday, startOfToday, sevenDaysAgo)
+      .all(startOfToday, startOfToday, startOfToday, sevenDaysAgo)
       .map((r) => {
         const origins = JSON.parse(r.allowedOrigins || '["*"]');
         return {
@@ -794,8 +896,11 @@ export class AuthDatabase {
           authMode: r.authMode || 'both',
           smsEnabled: Boolean(r.smsEnabled),
           smsCredits: Number(r.smsCredits || 0),
+          whatsappEnabled: Boolean(r.whatsappEnabled),
+          whatsappCredits: Number(r.whatsappCredits || 0),
           otpsToday: Number(r.otpsToday || 0),
           smsToday: Number(r.smsToday || 0),
+          whatsappToday: Number(r.whatsappToday || 0),
           otpsLast7Days: Number(r.otpsLast7Days || 0),
           otpsAllTime: Number(r.otpsAllTime || 0),
           uniqueEmails: Number(r.uniqueEmails || 0),
@@ -891,6 +996,7 @@ export class AuthDatabase {
       summary: {
         emailsToday,
         smsToday,
+        whatsappToday,
         dailyLimit,
         remainingToday: Math.max(0, dailyLimit - emailsToday),
         usagePercent: Math.min(100, Math.round((emailsToday / dailyLimit) * 100)),

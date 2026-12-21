@@ -355,6 +355,8 @@ export function createRequestHandler({ authService, config }) {
           authMode: body.authMode,
           smsEnabled: body.smsEnabled,
           smsCredits: body.smsCredits,
+          whatsappEnabled: body.whatsappEnabled,
+          whatsappCredits: body.whatsappCredits,
         });
         sendJson(res, 201, created);
         return;
@@ -390,6 +392,25 @@ export function createRequestHandler({ authService, config }) {
         return;
       }
 
+      if (
+        method === 'POST' &&
+        pathname.startsWith('/api/v1/admin/apps/') &&
+        pathname.endsWith('/whatsapp-credits')
+      ) {
+        requireAdmin(req, config);
+        const appId = decodeURIComponent(
+          pathname.slice('/api/v1/admin/apps/'.length, -'/whatsapp-credits'.length)
+        );
+        const body = await readJsonBody(req);
+        const result = authService.refillAppWhatsappCredits(appId, {
+          amount: body.amount,
+          reason: body.reason,
+          activateWhatsapp: body.activateWhatsapp !== undefined ? Boolean(body.activateWhatsapp) : true,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
       if (method === 'PATCH' && pathname.startsWith('/api/v1/admin/apps/')) {
         requireAdmin(req, config);
         const appId = decodeURIComponent(pathname.slice('/api/v1/admin/apps/'.length));
@@ -403,6 +424,8 @@ export function createRequestHandler({ authService, config }) {
           authMode: body.authMode,
           smsEnabled: body.smsEnabled,
           smsCredits: body.smsCredits,
+          whatsappEnabled: body.whatsappEnabled,
+          whatsappCredits: body.whatsappCredits,
         });
         sendJson(res, 200, { app: updated });
         return;

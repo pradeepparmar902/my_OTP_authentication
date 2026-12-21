@@ -57,6 +57,8 @@ export class AuthService {
     authMode = 'both',
     smsEnabled = false,
     smsCredits = 0,
+    whatsappEnabled = false,
+    whatsappCredits = 0,
   }) {
     if (!name || typeof name !== 'string' || !name.trim()) {
       throw new HttpError(400, 'App name is required', 'INVALID_APP_NAME');
@@ -116,6 +118,10 @@ export class AuthService {
       authMode: normalizedAuthMode,
       smsEnabled: Boolean(smsEnabled),
       smsCredits: Number.isFinite(Number(smsCredits)) ? Math.max(0, Math.floor(Number(smsCredits))) : 0,
+      whatsappEnabled: Boolean(whatsappEnabled),
+      whatsappCredits: Number.isFinite(Number(whatsappCredits))
+        ? Math.max(0, Math.floor(Number(whatsappCredits)))
+        : 0,
     });
 
     // Return the raw API key ONCE on creation
@@ -124,7 +130,18 @@ export class AuthService {
 
   updateApp(
     appId,
-    { websiteUrl, allowedOrigins, status, description, dailyOtpLimit, authMode, smsEnabled, smsCredits }
+    {
+      websiteUrl,
+      allowedOrigins,
+      status,
+      description,
+      dailyOtpLimit,
+      authMode,
+      smsEnabled,
+      smsCredits,
+      whatsappEnabled,
+      whatsappCredits,
+    }
   ) {
     const existing = this.db.getAppById(appId);
     if (!existing) {
@@ -184,6 +201,12 @@ export class AuthService {
         smsCredits !== undefined
           ? Math.max(0, Math.floor(Number(smsCredits) || 0))
           : existing.smsCredits,
+      whatsappEnabled:
+        whatsappEnabled !== undefined ? Boolean(whatsappEnabled) : existing.whatsappEnabled,
+      whatsappCredits:
+        whatsappCredits !== undefined
+          ? Math.max(0, Math.floor(Number(whatsappCredits) || 0))
+          : existing.whatsappCredits,
     });
   }
 
@@ -206,6 +229,25 @@ export class AuthService {
     return { app, addedCredits: parsed };
   }
 
+  refillAppWhatsappCredits(appId, { amount, reason = 'admin_refill', activateWhatsapp = true }) {
+    const parsed = Number(amount);
+    if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
+      throw new HttpError(400, 'Refill amount must be a positive integer (e.g. 100)', 'INVALID_INPUT');
+    }
+    const existing = this.db.getAppById(appId);
+    if (!existing) {
+      throw new HttpError(404, 'App not found', 'APP_NOT_FOUND');
+    }
+    const app = this.db.refillAppWhatsappCredits({
+      ledgerId: generateId('wa'),
+      appId,
+      amount: parsed,
+      reason: String(reason || 'admin_refill').trim(),
+      activateWhatsapp: Boolean(activateWhatsapp),
+    });
+    return { app, addedCredits: parsed };
+  }
+
   getAuthConfig(app) {
     const mode = app.authMode || 'both';
     return {
@@ -218,6 +260,8 @@ export class AuthService {
       requireBoth: mode === 'both',
       smsEnabled: Boolean(app.smsEnabled),
       smsCreditsRemaining: Number(app.smsCredits || 0),
+      whatsappEnabled: Boolean(app.whatsappEnabled),
+      whatsappCreditsRemaining: Number(app.whatsappCredits || 0),
     };
   }
 
@@ -467,6 +511,7 @@ export class AuthService {
     return {
       provider: providerLabel,
       smsProvider: this.config.providers.sms,
+      whatsappProvider: this.config.providers.whatsapp,
       ...this.db.getUsageDashboard({ dailyLimit, appId, email }),
     };
   }
@@ -501,7 +546,7 @@ export class AuthService {
   // --- Internal OTP Helpers (shared by passwordless, signup, 2FA signin, password reset) ---
 
   async _issueAndSendOtp({ app, identifier, channel = 'email', purpose = 'login', ipAddress }) {
-    // 0a. Paid SMS OTP gate: must be activated AND have SMS credits > 0
+    // 0a. Paid SMS / WhatsApp OTP gate: must be activated AND have credits > 0
     if (channel === 'sms') {
       const freshApp = this.db.getAppById(app.id) || app;
       if (!freshApp.smsEnabled) {
@@ -517,6 +562,25 @@ export class AuthService {
           `SMS credit balance is 0 for app "${freshApp.name}". Please refill SMS credits to continue sending SMS OTPs.`,
           'INSUFFICIENT_SMS_CREDITS',
           { smsCreditsRemaining: 0 }
+        );
+      }
+    }
+
+    if (channel === 'whatsapp') {
+      const freshApp = this.db.getAppById(app.id) || app;
+      if (!freshApp.whatsappEnabled) {
+        throw new HttpError(
+          403,
+          `WhatsApp OTP is not activated for app "${freshApp.name}". Contact the administrator to enable & refill WhatsApp credits.`,
+          'WHATSAPP_NOT_ENABLED'
+        );
+      }
+      if (freshApp.whatsappCredits <= 0) {
+        throw new HttpError(
+          402,
+          `WhatsApp credit balance is 0 for app "${freshApp.name}". Please refill WhatsApp credits to continue sending WhatsApp OTPs.`,
+          'INSUFFICIENT_WHATSAPP_CREDITS',
+          { whatsappCreditsRemaining: 0 }
         );
       }
     }
@@ -624,6 +688,7 @@ export class AuthService {
     }
 
     let smsCreditsRemaining;
+    let whatsappCreditsRemaining;
     if (channel === 'sms') {
       const deduction = this.db.deductAppSmsCredit({
         ledgerId: generateId('sms'),
@@ -631,6 +696,13 @@ export class AuthService {
         reason: `sms_otp:${purpose}`,
       });
       smsCreditsRemaining = deduction.remainingCredits;
+    } else if (channel === 'whatsapp') {
+      const deduction = this.db.deductAppWhatsappCredit({
+        ledgerId: generateId('wa'),
+        appId: app.id,
+        reason: `whatsapp_otp:${purpose}`,
+      });
+      whatsappCreditsRemaining = deduction.remainingCredits;
     }
 
     const response = {
@@ -642,6 +714,7 @@ export class AuthService {
       expiresInSeconds: this.config.otpTtlSeconds,
       cooldownSeconds: this.config.otpResendCooldownSeconds,
       ...(smsCreditsRemaining !== undefined ? { smsCreditsRemaining } : {}),
+      ...(whatsappCreditsRemaining !== undefined ? { whatsappCreditsRemaining } : {}),
     };
 
     if (this.config.devReturnOtp && !this.config.isProd) {

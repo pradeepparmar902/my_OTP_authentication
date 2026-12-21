@@ -6,6 +6,7 @@ export function createMetaWhatsAppProvider({
   whatsappAccessToken,
   whatsappPhoneNumberId,
   whatsappTemplateName,
+  whatsappTemplateLang = 'en_US',
 }) {
   return {
     name: 'meta',
@@ -16,6 +17,30 @@ export function createMetaWhatsAppProvider({
         );
       }
       const phone = to.replace(/^\+/, '');
+      const templateName = whatsappTemplateName || 'otp_verification';
+      const languageCode = whatsappTemplateLang || 'en_US';
+
+      // Meta's built-in "hello_world" template has no body parameters; OTP auth templates take 1 parameter
+      const templatePayload =
+        templateName === 'hello_world'
+          ? { name: 'hello_world', language: { code: languageCode } }
+          : {
+              name: templateName,
+              language: { code: languageCode },
+              components: [
+                {
+                  type: 'body',
+                  parameters: [{ type: 'text', text: otp }],
+                },
+                {
+                  type: 'button',
+                  sub_type: 'url',
+                  index: '0',
+                  parameters: [{ type: 'text', text: otp }],
+                },
+              ],
+            };
+
       const res = await fetch(
         `https://graph.facebook.com/v20.0/${whatsappPhoneNumberId}/messages`,
         {
@@ -28,16 +53,7 @@ export function createMetaWhatsAppProvider({
             messaging_product: 'whatsapp',
             to: phone,
             type: 'template',
-            template: {
-              name: whatsappTemplateName || 'otp_verification',
-              language: { code: 'en' },
-              components: [
-                {
-                  type: 'body',
-                  parameters: [{ type: 'text', text: otp }],
-                },
-              ],
-            },
+            template: templatePayload,
           }),
         }
       );

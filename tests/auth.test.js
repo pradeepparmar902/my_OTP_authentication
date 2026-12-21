@@ -873,6 +873,74 @@ describe('OTP Auth Server — Full Integration Suite', () => {
     const bundle = await dlRes.text();
     assert.match(bundle, /export class OtpAuthClient/);
     assert.match(bundle, /export async function mountAuthWidget/);
+    assert.match(bundle, /WhatsApp OTP \(Phone\)/);
     assert.doesNotMatch(bundle, /\.\/otp-auth-client\.js/);
+  });
+
+  it('Enforces paid WhatsApp activation & credit refill/deduction and resolves Meta WhatsApp provider', async () => {
+    // 1. Verify Meta WhatsApp provider resolves cleanly
+    const srv = createAuthServer({
+      dbPath: ':memory:',
+      nodeEnv: 'test',
+      emailProvider: 'console',
+      emailFallbackProvider: '',
+      whatsappProvider: 'meta',
+    });
+    assert.equal(srv.config.providers.whatsapp, 'meta');
+    srv.db.close();
+
+    // 2. Create a new app (WhatsApp is OFF with 0 credits by default)
+    const createRes = await fetchImpl(`${baseUrl}/api/v1/admin/apps`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Secret': adminSecret },
+      body: JSON.stringify({
+        name: 'WhatsApp Paid App',
+        userPool: 'isolated',
+        authMode: 'otp_only',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const { app, apiKey } = await createRes.json();
+    assert.equal(app.whatsappEnabled, false);
+    assert.equal(app.whatsappCredits, 0);
+
+    const waClient = new OtpAuthClient({ baseUrl, appKey: apiKey, fetchImpl });
+
+    // 3. Attempting WhatsApp OTP while disabled -> 403 WHATSAPP_NOT_ENABLED
+    await assert.rejects(
+      () => waClient.requestOtp({ identifier: '+919876511111', channel: 'whatsapp' }),
+      (err) => err.status === 403 && err.code === 'WHATSAPP_NOT_ENABLED'
+    );
+
+    // 4. Admin refills +2 WhatsApp credits (auto-activates WhatsApp)
+    const refillRes = await fetchImpl(`${baseUrl}/api/v1/admin/apps/${app.id}/whatsapp-credits`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Secret': adminSecret },
+      body: JSON.stringify({ amount: 2, reason: 'wa_test_pack', activateWhatsapp: true }),
+    });
+    assert.equal(refillRes.status, 200);
+    const refillData = await refillRes.json();
+    assert.equal(refillData.app.whatsappEnabled, true);
+    assert.equal(refillData.app.whatsappCredits, 2);
+
+    // Confirm /api/v1/auth/config advertises whatsappEnabled: true
+    const cfg = await waClient.getAuthConfig();
+    assert.equal(cfg.whatsappEnabled, true);
+    assert.equal(cfg.whatsappCreditsRemaining, 2);
+
+    // 5. 1st and 2nd WhatsApp OTPs succeed and deduct 1 credit each
+    const wa1 = await waClient.requestOtp({ identifier: '+919876511111', channel: 'whatsapp' });
+    assert.equal(wa1.sent, true);
+    assert.equal(wa1.whatsappCreditsRemaining, 1);
+
+    const wa2 = await waClient.requestOtp({ identifier: '+919876511112', channel: 'whatsapp' });
+    assert.equal(wa2.sent, true);
+    assert.equal(wa2.whatsappCreditsRemaining, 0);
+
+    // 6. 3rd WhatsApp OTP is blocked with 402 INSUFFICIENT_WHATSAPP_CREDITS
+    await assert.rejects(
+      () => waClient.requestOtp({ identifier: '+919876511113', channel: 'whatsapp' }),
+      (err) => err.status === 402 && err.code === 'INSUFFICIENT_WHATSAPP_CREDITS'
+    );
   });
 });

@@ -653,7 +653,7 @@
                     <th>Today</th>
                     <th>7 Days</th>
                     <th>All Time</th>
-                    <th>SMS Credits</th>
+                    <th>SMS / WA Credits</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -1455,13 +1455,17 @@ Configured Auth Mode: ${mode} (changes dynamically from ${baseUrl} Admin without
           const limitLabel = app.dailyOtpLimit > 0 ? `${app.dailyOtpLimit}/day` : 'Unlimited';
           const modeLabel = AUTH_MODE_LABELS[app.authMode || 'both'] || app.authMode;
           const smsLabel = app.smsEnabled
-            ? `SMS: Active (${app.smsCredits} credits)`
-            : `SMS: Off (${app.smsCredits} credits)`;
+            ? `SMS: Active (${app.smsCredits})`
+            : `SMS: Off (${app.smsCredits})`;
+          const waLabel = app.whatsappEnabled
+            ? `WA: Active (${app.whatsappCredits})`
+            : `WA: Off (${app.whatsappCredits})`;
           const parts = [
             `Website: ${(app.allowedOrigins || ['*']).join(', ')}`,
             `Mode: ${modeLabel}`,
             `Daily Limit: ${limitLabel}`,
             smsLabel,
+            waLabel,
             app.ownerName ? `Owner: ${app.ownerName}` : null,
             app.ownerEmail ? `Email: ${app.ownerEmail}` : null,
           ].filter(Boolean);
@@ -1591,6 +1595,63 @@ Configured Auth Mode: ${mode} (changes dynamically from ${baseUrl} Admin without
             }
           });
 
+          const waRefillBtn = document.createElement('button');
+          waRefillBtn.className = 'btn-sm';
+          waRefillBtn.textContent = '+ Refill WA';
+          waRefillBtn.title = 'Add WhatsApp OTP credits and activate WhatsApp for this app';
+          waRefillBtn.addEventListener('click', async () => {
+            try {
+              const refillRes = await fetch(
+                `/api/v1/admin/apps/${encodeURIComponent(app.id)}/whatsapp-credits`,
+                {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-Admin-Secret': $('adminSecret').value.trim(),
+                  },
+                  body: JSON.stringify({
+                    amount: Number(refillInput.value),
+                    activateWhatsapp: true,
+                  }),
+                }
+              );
+              const refillData = await refillRes.json();
+              if (!refillRes.ok) throw new Error(refillData.error || 'WhatsApp refill failed');
+              showBanner(
+                'adminAppsBanner',
+                `Refilled +${refillData.addedCredits} WhatsApp credits for "${app.name}" (Active balance: ${refillData.app.whatsappCredits}).`
+              );
+              loadAdminApps();
+            } catch (err) {
+              showBanner('adminAppsBanner', err.message, false);
+            }
+          });
+
+          const waToggleBtn = document.createElement('button');
+          waToggleBtn.className = 'secondary btn-sm';
+          waToggleBtn.textContent = app.whatsappEnabled ? 'Pause WA' : 'Enable WA';
+          waToggleBtn.addEventListener('click', async () => {
+            try {
+              const patchRes = await fetch(`/api/v1/admin/apps/${encodeURIComponent(app.id)}`, {
+                method: 'PATCH',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Admin-Secret': $('adminSecret').value.trim(),
+                },
+                body: JSON.stringify({ whatsappEnabled: !app.whatsappEnabled }),
+              });
+              const patchData = await patchRes.json();
+              if (!patchRes.ok) throw new Error(patchData.error || 'WhatsApp toggle failed');
+              showBanner(
+                'adminAppsBanner',
+                `WhatsApp for "${app.name}" is now ${patchData.app.whatsappEnabled ? 'ENABLED' : 'PAUSED'}.`
+              );
+              loadAdminApps();
+            } catch (err) {
+              showBanner('adminAppsBanner', err.message, false);
+            }
+          });
+
           const toggleBtn = document.createElement('button');
           const nextStatus = app.status === 'active' ? 'revoked' : 'active';
           toggleBtn.className = app.status === 'active' ? 'danger btn-sm' : 'secondary btn-sm';
@@ -1660,6 +1721,8 @@ Configured Auth Mode: ${mode} (changes dynamically from ${baseUrl} Admin without
             refillInput,
             refillBtn,
             smsToggleBtn,
+            waRefillBtn,
+            waToggleBtn,
             copyEnvBtn,
             copyWidgetBtn,
             downloadJsBtn,
@@ -1776,7 +1839,7 @@ Configured Auth Mode: ${mode} (changes dynamically from ${baseUrl} Admin without
         let capToday = s.dailyLimit;
         let remainingToday = s.remainingToday;
         let usagePct = s.usagePercent;
-        let scopeNote = `Email: ${data.provider} • SMS: ${data.smsProvider || 'console'} (today: ${s.smsToday || 0}) • Daily email quota: ${usedToday}/${capToday} (${usagePct}%)`;
+        let scopeNote = `Email: ${data.provider} • SMS: ${data.smsProvider || 'console'} (${s.smsToday || 0}) • WA: ${data.whatsappProvider || 'console'} (${s.whatsappToday || 0}) • Email quota: ${usedToday}/${capToday} (${usagePct}%)`;
 
         if (activeApp) {
           usedToday = activeApp.otpsToday;
@@ -1825,13 +1888,14 @@ Configured Auth Mode: ${mode} (changes dynamically from ${baseUrl} Admin without
             const badgeCls = a.status === 'active' ? 'badge' : 'badge revoked';
             const todayCap = a.dailyOtpLimit > 0 ? `${a.otpsToday} / ${a.dailyOtpLimit}` : `${a.otpsToday} / ∞`;
             const smsCol = a.smsEnabled ? `<strong>${a.smsCredits}</strong>` : `<span class="user-meta">Off (${a.smsCredits})</span>`;
+            const waCol = a.whatsappEnabled ? `<strong>${a.whatsappCredits}</strong>` : `<span class="user-meta">Off (${a.whatsappCredits})</span>`;
             tr.innerHTML = `
               <td><strong>${a.website}</strong></td>
               <td>${a.appName}</td>
               <td><strong>${todayCap}</strong></td>
               <td>${a.otpsLast7Days}</td>
               <td>${a.otpsAllTime}</td>
-              <td>${smsCol}</td>
+              <td>SMS: ${smsCol} / WA: ${waCol}</td>
               <td><span class="${badgeCls}" style="margin-left:0;">${a.status}</span></td>
             `;
             appBody.appendChild(tr);

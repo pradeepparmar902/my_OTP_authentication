@@ -128,6 +128,7 @@ export function createConfig(overrides = {}) {
       whatsappAccessToken: process.env.WHATSAPP_ACCESS_TOKEN ?? '',
       whatsappPhoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID ?? '',
       whatsappTemplateName: process.env.WHATSAPP_TEMPLATE_NAME ?? 'otp_verification',
+      whatsappTemplateLang: process.env.WHATSAPP_TEMPLATE_LANG ?? 'en_US',
     },
   };
 
